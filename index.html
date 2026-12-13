@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AgentViz — End-to-End Agentic Architecture &amp; Data-Flow Visualizer</title>
+    <meta
+      name="description"
+      content="Interactive visualizer tracing data flow from User Input and OS to Agent Harnesses, AI Models, MCP, Sandboxes, and Backend Databases."
+    />
+  </head>
+  <body>
+    <div id="app-shell">
+      <header id="top-hud" role="banner" aria-label="AgentViz Command and Playback Bar"></header>
+
+      <main id="workspace-split" aria-label="Synchronized Architecture Visualization Canvases">
+        <section id="swimlane-pane" class="viz-pane" aria-label="7-Layer System Data-Flow Swimlanes"></section>
+        <div id="pane-resizer" role="separator" aria-orientation="vertical" title="Drag to resize panes"></div>
+        <section id="memory-pane" class="viz-pane" aria-label="Spatial Working Memory and Swarm Context Graph"></section>
+        <section id="main-lab-pane" class="main-subpane" hidden aria-label="Mechanism Lab Main Stage"></section>
+        <section id="main-compare-pane" class="main-subpane" hidden aria-label="Live Dual-Architecture Comparator"></section>
+      </main>
+
+      <footer id="inspector-drawer" class="collapsed" aria-label="Packet, OS, Narrative, Code Walkthrough, and Trace JSON Inspector"></footer>
+    </div>
+
+    <div id="overlay-root"></div>
+    <div id="tour-root"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

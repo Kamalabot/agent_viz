@@ -1,0 +1,300 @@
+{
+  "schema_version": "2.0",
+  "id": "agentic-ide-cline-zed",
+  "title": "Agentic IDE (Zed / Cline Pattern)",
+  "subtitle": "Editor LSP + OS IPC -> Harness Context + KV Cache -> Diff Gate -> Disk & Git Checkpoint",
+  "archetype": "agentic-ide",
+  "oss_reference": "Zed (zed-industries/zed v1.32.0, OSS) & Cline (cline/cline, Apache 2.0)",
+  "context_limit_tokens": 200000,
+  "nodes": [
+    {
+      "id": "ide_ui",
+      "label": "IDE Editor & LSP",
+      "layer": "client",
+      "kind": "UI / Buffer",
+      "concepts": ["LSP"]
+    },
+    {
+      "id": "os_ipc",
+      "label": "OS IPC & FS Watcher",
+      "layer": "os",
+      "kind": "Named Pipe / ConPTY",
+      "security_boundary": "Host User Space",
+      "concepts": ["IPC", "FS_WATCHER", "KEYCHAIN"]
+    },
+    {
+      "id": "ide_harness",
+      "label": "IDE Agent Harness",
+      "layer": "harness",
+      "kind": "Context & Policy Gate",
+      "concepts": ["KV_CACHE", "PERMISSION_GATE", "TOOL_USE"]
+    },
+    {
+      "id": "llm_gw",
+      "label": "LLM Gateway (SSE)",
+      "layer": "llm",
+      "kind": "Inference + KV Cache",
+      "security_boundary": "Outbound TLS",
+      "concepts": ["KV_CACHE", "SSE"]
+    },
+    {
+      "id": "local_fs",
+      "label": "Local Workspace & Diff",
+      "layer": "sandbox",
+      "kind": "rg / SEARCH-REPLACE",
+      "concepts": ["SEARCH_REPLACE", "TREE_SITTER"]
+    },
+    {
+      "id": "mcp_docs",
+      "label": "MCP Docs / Git Server",
+      "layer": "mcp",
+      "kind": "JSON-RPC stdio",
+      "concepts": ["MCP_JSONRPC"]
+    },
+    {
+      "id": "git_shadow",
+      "label": "Shadow Git & OTel",
+      "layer": "backend",
+      "kind": "Checkpoints + Logs",
+      "concepts": ["GIT_WORKTREE", "OTEL"]
+    }
+  ],
+  "edges": [
+    { "id": "e1", "from": "ide_ui", "to": "os_ipc", "protocol": "IPC / LSP", "bidirectional": true },
+    { "id": "e2", "from": "os_ipc", "to": "ide_harness", "protocol": "Named Pipe / JSON", "bidirectional": true },
+    { "id": "e3", "from": "ide_harness", "to": "llm_gw", "protocol": "HTTPS + SSE", "bidirectional": true },
+    { "id": "e4", "from": "ide_harness", "to": "local_fs", "protocol": "FS API / Patch", "bidirectional": true },
+    { "id": "e5", "from": "local_fs", "to": "os_ipc", "protocol": "FS Syscall", "bidirectional": true },
+    { "id": "e6", "from": "ide_harness", "to": "mcp_docs", "protocol": "JSON-RPC stdio", "bidirectional": true },
+    { "id": "e7", "from": "ide_harness", "to": "git_shadow", "protocol": "Git / OTLP", "bidirectional": false },
+    { "id": "e8", "from": "ide_harness", "to": "ide_ui", "protocol": "Diff Modal", "bidirectional": true }
+  ],
+  "steps": [
+    {
+      "id": 1,
+      "title": "Prompt + Live LSP Diagnostics Capture",
+      "from_node": "ide_ui",
+      "to_node": "os_ipc",
+      "protocol": "IDE Extension Host",
+      "packet_type": "USER_INPUT",
+      "latency_ms": 12,
+      "os_event": "IDE serializes prompt + cursor line 48 + TypeScript LSP error TS2345 into OS Named Pipe.",
+      "concepts": ["LSP", "IPC"],
+      "micro_sim": "LSP_IPC",
+      "harness_part": "PROMPT_ASSEMBLER",
+      "code_focus": "computeStateAtStep",
+      "payload_preview": {
+        "prompt": "Fix JWT expiry check throwing TS2345 in auth.ts",
+        "active_file": "src/auth/jwt.ts:48",
+        "lsp_diagnostics": [{ "severity": "error", "code": "TS2345", "line": 48 }]
+      },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "block_id": "ide_user_msg", "zone": "stream", "label": "User Prompt + LSP TS2345", "tokens": 640 }
+      ],
+      "detail": "User submits prompt inside the IDE. The editor bundles cursor context and live LSP diagnostics across an OS IPC pipe so the UI thread never blocks."
+    },
+    {
+      "id": 2,
+      "title": "OS Keychain Secret Hydration & IPC Handoff",
+      "from_node": "os_ipc",
+      "to_node": "ide_harness",
+      "protocol": "Named Pipe + Keychain",
+      "packet_type": "OS_IPC",
+      "latency_ms": 18,
+      "os_event": "Windows Credential Manager / OS Keychain injects provider API token into harness process memory (never into prompt).",
+      "concepts": ["IPC", "KEYCHAIN"],
+      "harness_part": "OS_SANDBOX_BRIDGE",
+      "code_focus": "computeStateAtStep",
+      "payload_preview": {
+        "pipe": "\\\\.\\pipe\\cline-agent-host",
+        "keychain_scope": "ANTHROPIC_API_KEY (memory-only)"
+      },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "block_id": "ide_rules", "zone": "pinned", "label": "System + AGENTS.md", "tokens": 2800 },
+        { "op": "INSERT_CONTEXT", "block_id": "ide_tools", "zone": "tools", "label": "IDE Tool Schemas (read/diff/rg)", "tokens": 3400 }
+      ],
+      "detail": "The OS hands the IPC message to the Agent Harness and injects API secrets strictly into process memory, while the harness pins AGENTS.md and JSON tool schemas at byte 0."
+    },
+    {
+      "id": 3,
+      "title": "Cache-Aligned Prompt Assembly -> LLM",
+      "from_node": "ide_harness",
+      "to_node": "llm_gw",
+      "protocol": "HTTPS POST /v1/messages",
+      "packet_type": "CONTEXT_PACK",
+      "latency_ms": 210,
+      "tokens_delta": 6840,
+      "cached_tokens": 6200,
+      "concepts": ["KV_CACHE", "TOOL_USE"],
+      "micro_sim": "KV_CACHE",
+      "harness_part": "PROMPT_ASSEMBLER",
+      "code_focus": "computeStateAtStep",
+      "payload_preview": {
+        "prefix_cache_control": "ephemeral",
+        "pinned_tokens": 6200,
+        "uncached_tail_tokens": 640
+      },
+      "memory_mutations": [
+        { "op": "CACHE_PREFIX", "target_ids": ["ide_rules", "ide_tools"] }
+      ],
+      "detail": "Harness places static rules and tool schemas first to maximize KV Cache hits (6,200 tokens reused), sending only the new user + LSP tail for fresh attention compute."
+    },
+    {
+      "id": 4,
+      "title": "SSE Stream Halts on stop_reason=tool_use",
+      "from_node": "llm_gw",
+      "to_node": "ide_harness",
+      "protocol": "HTTPS SSE stream",
+      "packet_type": "SSE_STREAM",
+      "latency_ms": 480,
+      "tokens_delta": 240,
+      "cached_tokens": 6200,
+      "concepts": ["SSE", "TOOL_USE"],
+      "harness_part": "TOOL_DECODER",
+      "code_focus": "packetAnimator",
+      "payload_preview": {
+        "stop_reason": "tool_use",
+        "tool_call": { "id": "tc_01", "name": "read_file", "path": "src/auth/jwt.ts", "start": 1, "end": 95 }
+      },
+      "memory_mutations": [
+        { "op": "SPAWN_CALL", "block_id": "tc_01", "label": "read_file(src/auth/jwt.ts)" }
+      ],
+      "detail": "The model streams reasoning tokens over SSE and halts cleanly on stop_reason=tool_use, requesting the full jwt.ts source around line 48."
+    },
+    {
+      "id": 5,
+      "title": "Workspace Read & MCP Auth Spec Lookup",
+      "from_node": "ide_harness",
+      "to_node": "local_fs",
+      "protocol": "Local FS + rg",
+      "packet_type": "TOOL_CALL",
+      "latency_ms": 24,
+      "os_event": "Harness opens src/auth/jwt.ts via OS readFile syscall (read-only allowlisted).",
+      "gate_status": "SANDBOX_AUTO",
+      "concepts": ["PERMISSION_GATE", "TREE_SITTER"],
+      "harness_part": "POLICY_GATE",
+      "payload_preview": { "action": "read_file", "policy": "AUTO_ALLOW_READ", "bytes": 3920 },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "block_id": "ide_jwt_file", "zone": "working", "label": "src/auth/jwt.ts (95 lines)", "tokens": 2100 },
+        { "op": "RESOLVE_CALL", "block_id": "tc_01" }
+      ],
+      "detail": "Policy Gate auto-approves read_file because it has zero side effects. File content enters the Working memory zone for the next turn."
+    },
+    {
+      "id": 6,
+      "title": "Optional MCP Resource Check (JSON-RPC stdio)",
+      "from_node": "ide_harness",
+      "to_node": "mcp_docs",
+      "protocol": "JSON-RPC 2.0 (stdio)",
+      "packet_type": "MCP_JSONRPC",
+      "latency_ms": 85,
+      "os_event": "Harness writes JSON-RPC frame to local MCP server child process stdin pipe.",
+      "concepts": ["MCP_JSONRPC"],
+      "micro_sim": "MCP_JSONRPC",
+      "harness_part": "OS_SANDBOX_BRIDGE",
+      "payload_preview": {
+        "jsonrpc": "2.0",
+        "method": "tools/call",
+        "params": { "name": "lookup_jose_api", "arguments": { "symbol": "jwtVerify" } }
+      },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "block_id": "ide_mcp_doc", "zone": "working", "label": "MCP: jose jwtVerify signature", "tokens": 880 }
+      ],
+      "detail": "Harness calls an external MCP server over stdio JSON-RPC to confirm the exact library type signature before proposing a patch."
+    },
+    {
+      "id": 7,
+      "title": "Second Turn Inference: Emit SEARCH/REPLACE Patch",
+      "from_node": "llm_gw",
+      "to_node": "ide_harness",
+      "protocol": "HTTPS SSE (Cached)",
+      "packet_type": "SSE_STREAM",
+      "latency_ms": 510,
+      "tokens_delta": 310,
+      "cached_tokens": 6200,
+      "concepts": ["KV_CACHE", "SEARCH_REPLACE"],
+      "micro_sim": "KV_CACHE",
+      "harness_part": "TOOL_DECODER",
+      "payload_preview": {
+        "stop_reason": "tool_use",
+        "tool": "replace_file_content",
+        "diff_lines": "- exp: Date.now()\n+ exp: Math.floor(Date.now() / 1000) + 3600"
+      },
+      "memory_mutations": [
+        { "op": "SPAWN_CALL", "block_id": "tc_02", "label": "replace_file_content(jwt.ts)" },
+        { "op": "INSERT_CONTEXT", "block_id": "ide_patch", "zone": "stream", "label": "Proposed SEARCH/REPLACE Diff", "tokens": 310 }
+      ],
+      "detail": "With KV Prefix Cache warm, LLM emits a surgical SEARCH/REPLACE diff block fixing millisecond vs. Unix-second expiry mismatch."
+    },
+    {
+      "id": 8,
+      "title": "Human Permission Gate: Inline IDE Diff Preview",
+      "from_node": "ide_harness",
+      "to_node": "ide_ui",
+      "protocol": "IPC Diff Modal",
+      "packet_type": "PERMISSION_GATE",
+      "latency_ms": 15,
+      "gate_status": "WAIT_APPROVAL",
+      "os_event": "Harness halts write syscall; PlaybackFSM enters GATE_WAITING until user clicks Approve.",
+      "concepts": ["PERMISSION_GATE", "IPC"],
+      "harness_part": "POLICY_GATE",
+      "code_focus": "PlaybackFSM.approveGate",
+      "payload_preview": {
+        "gate": "WAIT_APPROVAL",
+        "target_file": "src/auth/jwt.ts",
+        "reason": "File modification requires developer review in IDE mode"
+      },
+      "detail": "Because writing to disk mutates workspace state, the Policy Gate suspends execution and displays a side-by-side diff inside the IDE. Click Approve in the top bar to apply."
+    },
+    {
+      "id": 9,
+      "title": "OS Atomic Write + FS Watcher Re-Index",
+      "from_node": "local_fs",
+      "to_node": "os_ipc",
+      "protocol": "OS Write + ReadDirectoryChangesW",
+      "packet_type": "OS_IPC",
+      "latency_ms": 22,
+      "gate_status": "APPROVED",
+      "os_event": "Atomic temp-file rename updates src/auth/jwt.ts; ReadDirectoryChangesW notifies IDE & LSP.",
+      "concepts": ["FS_WATCHER", "LSP"],
+      "micro_sim": "LSP_IPC",
+      "harness_part": "OS_SANDBOX_BRIDGE",
+      "payload_preview": { "syscall": "rename(jwt.ts.tmp -> jwt.ts)", "bytes_written": 3942 },
+      "memory_mutations": [
+        { "op": "RESOLVE_CALL", "block_id": "tc_02" },
+        { "op": "UPDATE_CONTEXT", "block_id": "ide_jwt_file", "label": "src/auth/jwt.ts (patched)", "tokens": 2120 }
+      ],
+      "detail": "Once approved, the patch engine writes the updated file through the OS filesystem; the OS FS Watcher wakes the Language Server to re-typecheck."
+    },
+    {
+      "id": 10,
+      "title": "Shadow Git Checkpoint & OTel Cost Log",
+      "from_node": "ide_harness",
+      "to_node": "git_shadow",
+      "protocol": "Git Ref + OTLP",
+      "packet_type": "BACKEND_WRITE",
+      "latency_ms": 38,
+      "backend_effect": "Created shadow checkpoint commit refs/cline/cp-04 & emitted OpenTelemetry span (6,200 cached tok).",
+      "concepts": ["GIT_WORKTREE", "OTEL"],
+      "harness_part": "PERSISTENT_STORE",
+      "payload_preview": {
+        "git_checkpoint": "refs/agent-checkpoints/step-10",
+        "otel_cost_usd": 0.0084
+      },
+      "detail": "Backend persists a shadow Git checkpoint (enabling 1-click IDE restore) and logs OpenTelemetry token/cache metrics."
+    },
+    {
+      "id": 11,
+      "title": "Zero-Error LSP Confirmation in Editor",
+      "from_node": "os_ipc",
+      "to_node": "ide_ui",
+      "protocol": "LSP publishDiagnostics",
+      "packet_type": "TOOL_RESULT",
+      "latency_ms": 14,
+      "os_event": "LSP pushes empty diagnostics array over IPC; red squiggle clears in editor.",
+      "concepts": ["LSP", "IPC"],
+      "payload_preview": { "diagnostics": [], "status": "TS2345 resolved" },
+      "detail": "The Language Server reports 0 errors over IPC back to the IDE UI, completing the closed-loop verification cycle."
+    }
+  ]
+}

@@ -1,0 +1,259 @@
+{
+  "schema_version": "2.0",
+  "id": "hermes-agent-harness-deep-dive",
+  "title": "Hermes Agent Harness (Deep Dive)",
+  "subtitle": "Multi-Gateway -> HERMES_HOME Profile -> MEMORY.md + SQLite FTS5 Recall -> Model Router -> Self-Authoring Skill",
+  "archetype": "hermes-harness",
+  "oss_reference": "NousResearch/hermes-agent (v1.0.0–v1.0.3 Olympus, MIT License, Dec 2026)",
+  "context_limit_tokens": 200000,
+  "nodes": [
+    {
+      "id": "gateway_chan",
+      "label": "Messaging Gateway & Cron",
+      "layer": "client",
+      "kind": "Telegram / Slack / CLI",
+      "concepts": ["PERMISSION_GATE"]
+    },
+    {
+      "id": "os_profile",
+      "label": "OS HERMES_HOME & Sandbox",
+      "layer": "os",
+      "kind": "Profile + Keychain",
+      "security_boundary": "Profile Isolation",
+      "concepts": ["KEYCHAIN", "CONPTY", "MICROVM"]
+    },
+    {
+      "id": "ai_agent_core",
+      "label": "Hermes AIAgent Core",
+      "layer": "harness",
+      "kind": "Loop + Skill Author",
+      "concepts": ["MEMORY_MD", "SELF_SKILL", "PERMISSION_GATE"]
+    },
+    {
+      "id": "hermes_router",
+      "label": "hermes model Router",
+      "layer": "llm",
+      "kind": "Nous / OpenRouter / Local",
+      "concepts": ["KV_CACHE", "SSE", "TOOL_USE"]
+    },
+    {
+      "id": "remote_term",
+      "label": "Docker / Modal / SSH Backend",
+      "layer": "sandbox",
+      "kind": "Terminal + Skill Test",
+      "security_boundary": "Remote Sandbox",
+      "concepts": ["MICROVM", "CONPTY"]
+    },
+    {
+      "id": "mcp_plugins",
+      "label": "MCP Plugins & Voice STT",
+      "layer": "mcp",
+      "kind": "Plugin Registry",
+      "concepts": ["MCP_JSONRPC"]
+    },
+    {
+      "id": "hermes_store",
+      "label": "MEMORY.md + SQLite FTS5 + RL",
+      "layer": "backend",
+      "kind": "Memory + ShareGPT",
+      "concepts": ["MEMORY_MD", "SQLITE_FTS5", "SHAREGPT_RL"]
+    }
+  ],
+  "edges": [
+    { "id": "h1", "from": "gateway_chan", "to": "os_profile", "protocol": "DM Pair + Allowlist", "bidirectional": true },
+    { "id": "h2", "from": "os_profile", "to": "ai_agent_core", "protocol": "HERMES_HOME Env", "bidirectional": true },
+    { "id": "h3", "from": "hermes_store", "to": "ai_agent_core", "protocol": "MEMORY.md / FTS5", "bidirectional": true },
+    { "id": "h4", "from": "ai_agent_core", "to": "hermes_router", "protocol": "Model-Agnostic API", "bidirectional": true },
+    { "id": "h5", "from": "ai_agent_core", "to": "remote_term", "protocol": "Docker / Modal / SSH", "bidirectional": true },
+    { "id": "h6", "from": "ai_agent_core", "to": "mcp_plugins", "protocol": "MCP + Voice Gateway", "bidirectional": true },
+    { "id": "h7", "from": "ai_agent_core", "to": "gateway_chan", "protocol": "Proactive Reply", "bidirectional": false }
+  ],
+  "steps": [
+    {
+      "id": 1,
+      "title": "Messaging Gateway Ingress + DM Allowlist",
+      "from_node": "gateway_chan",
+      "to_node": "os_profile",
+      "protocol": "Telegram Bot API + Allowlist",
+      "packet_type": "USER_INPUT",
+      "latency_ms": 45,
+      "os_event": "Gateway verifies sender user_id against paired allowlist before waking profile process.",
+      "concepts": ["PERMISSION_GATE"],
+      "harness_part": "POLICY_GATE",
+      "payload_preview": {
+        "channel": "telegram",
+        "dm_pairing": "VERIFIED",
+        "profile": "hermes -p devops",
+        "text": "Investigate weekly nginx 502 spike and automate the check"
+      },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "block_id": "hermes_msg", "zone": "stream", "label": "Telegram Prompt (devops profile)", "tokens": 380 }
+      ],
+      "detail": "Hermes decouples its brain from the interface: a Telegram message (or Cron tick) passes DM pairing authorization and routes to the isolated `devops` HERMES_HOME profile."
+    },
+    {
+      "id": 2,
+      "title": "Hydrate Lean MEMORY.md & USER.md (No History Bloat)",
+      "from_node": "hermes_store",
+      "to_node": "ai_agent_core",
+      "protocol": "Local File Read",
+      "packet_type": "CONTEXT_PACK",
+      "latency_ms": 8,
+      "os_event": "Reads $HERMES_HOME/MEMORY.md (1.1 KB) and USER.md (0.6 KB) instead of loading megabytes of chat logs.",
+      "concepts": ["MEMORY_MD"],
+      "micro_sim": "HERMES_MEMORY_SKILL",
+      "harness_part": "PROMPT_ASSEMBLER",
+      "payload_preview": {
+        "MEMORY.md": "nginx runs in modal-prod; upstream timeout previously tuned to 30s",
+        "USER.md": "Prefer concise root-cause bullets + reusable CLI skills"
+      },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "block_id": "hermes_mem_md", "zone": "pinned", "label": "MEMORY.md + USER.md (Lean Facts)", "tokens": 950 },
+        { "op": "INSERT_CONTEXT", "block_id": "hermes_tools", "zone": "tools", "label": "session_search + terminal + skill_author", "tokens": 2600 }
+      ],
+      "detail": "Hermes avoids context rot on startup by pinning only compact human-readable MEMORY.md and USER.md (~950 tokens) plus core tool definitions."
+    },
+    {
+      "id": 3,
+      "title": "Model-Agnostic Routing via `hermes model`",
+      "from_node": "ai_agent_core",
+      "to_node": "hermes_router",
+      "protocol": "OpenRouter / Nous / Gemini API",
+      "packet_type": "CONTEXT_PACK",
+      "latency_ms": 190,
+      "tokens_delta": 3930,
+      "cached_tokens": 3550,
+      "concepts": ["KV_CACHE", "TOOL_USE"],
+      "micro_sim": "KV_CACHE",
+      "harness_part": "PROMPT_ASSEMBLER",
+      "payload_preview": { "provider": "Nous Portal / OpenRouter", "model": "configured-active-model", "prefix_cached": 3550 },
+      "memory_mutations": [
+        { "op": "CACHE_PREFIX", "target_ids": ["hermes_mem_md", "hermes_tools"] }
+      ],
+      "detail": "The platform-agnostic AIAgent core formats the request through the configured provider adapter (`hermes model`), keeping the pinned prefix KV-cached."
+    },
+    {
+      "id": 4,
+      "title": "LLM Requests On-Demand `session_search`",
+      "from_node": "hermes_router",
+      "to_node": "ai_agent_core",
+      "protocol": "HTTPS SSE (tool_use)",
+      "packet_type": "SSE_STREAM",
+      "latency_ms": 340,
+      "tokens_delta": 150,
+      "cached_tokens": 3550,
+      "concepts": ["SSE", "SQLITE_FTS5", "TOOL_USE"],
+      "harness_part": "TOOL_DECODER",
+      "payload_preview": { "stop_reason": "tool_use", "name": "session_search", "query": "nginx 502 upstream" },
+      "memory_mutations": [
+        { "op": "SPAWN_CALL", "block_id": "h_tc1", "label": "session_search('nginx 502 upstream')" }
+      ],
+      "detail": "Realizing past incident logs might hold clues, the model emits `session_search` instead of guessing—demonstrating pull-based episodic memory."
+    },
+    {
+      "id": 5,
+      "title": "SQLite FTS5 Historical Trajectory Recall",
+      "from_node": "ai_agent_core",
+      "to_node": "hermes_store",
+      "protocol": "SQLite FTS5 BM25",
+      "packet_type": "TOOL_RESULT",
+      "latency_ms": 11,
+      "backend_effect": "FTS5 query matched 2 snippets from 3 weeks ago; injected only 680 tokens instead of 90k full log.",
+      "concepts": ["SQLITE_FTS5"],
+      "micro_sim": "HERMES_MEMORY_SKILL",
+      "harness_part": "PERSISTENT_STORE",
+      "payload_preview": { "fts_hits": 2, "matched_session": "sess_nov_19", "snippet": "worker_connections hit 1024 during cron burst" },
+      "memory_mutations": [
+        { "op": "RESOLVE_CALL", "block_id": "h_tc1" },
+        { "op": "INSERT_CONTEXT", "block_id": "hermes_fts_hit", "zone": "working", "label": "SQLite FTS5 Recall: sess_nov_19 (680 tok)", "tokens": 680 }
+      ],
+      "detail": "SQLite FTS5 retrieves the exact historical fix from November in 11 ms—proving how Hermes scales across months without blowing the context window."
+    },
+    {
+      "id": 6,
+      "title": "Remote Sandbox Diagnostic via Modal / Docker",
+      "from_node": "ai_agent_core",
+      "to_node": "remote_term",
+      "protocol": "Remote Sandbox Exec",
+      "packet_type": "TOOL_CALL",
+      "latency_ms": 520,
+      "gate_status": "SANDBOX_AUTO",
+      "os_event": "Remote terminal backend inspects nginx error log and confirms worker_connections exhaustion.",
+      "concepts": ["MICROVM", "CONPTY"],
+      "micro_sim": "CONPTY_SANDBOX",
+      "harness_part": "OS_SANDBOX_BRIDGE",
+      "payload_preview": { "backend": "docker/modal", "cmd": "nginx -T && tail -n 30 /var/log/nginx/error.log" },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "block_id": "hermes_diag", "zone": "working", "label": "Sandbox Output: 1024 worker_connections exhausted", "tokens": 920 }
+      ],
+      "detail": "Hermes executes live diagnostics in its configured terminal backend (Docker, SSH, Modal, or Daytona) and captures stdout cleanly."
+    },
+    {
+      "id": 7,
+      "title": "Self-Authoring Skill: Write Reusable Check Script",
+      "from_node": "ai_agent_core",
+      "to_node": "remote_term",
+      "protocol": "Skill Author + Test",
+      "packet_type": "SKILL_WRITE",
+      "latency_ms": 290,
+      "os_event": "Writes $HERMES_HOME/skills/nginx_502_audit/SKILL.md + audit.py and runs dry-run verification.",
+      "concepts": ["SELF_SKILL"],
+      "micro_sim": "HERMES_MEMORY_SKILL",
+      "harness_part": "OS_SANDBOX_BRIDGE",
+      "payload_preview": {
+        "skill_name": "nginx_502_audit",
+        "files": ["SKILL.md", "scripts/audit.py"],
+        "dry_run": "PASS"
+      },
+      "memory_mutations": [
+        { "op": "AUTHOR_SKILL", "block_id": "skill_nginx_audit", "zone": "tools", "label": "Skill: nginx_502_audit (self-authored)", "tokens": 410 }
+      ],
+      "detail": "Because the user asked to automate this check, Hermes treats capabilities like code—writing, testing, and registering a brand-new reusable Skill."
+    },
+    {
+      "id": 8,
+      "title": "Skill & Memory Commit Gate (Human Approval)",
+      "from_node": "ai_agent_core",
+      "to_node": "gateway_chan",
+      "protocol": "Interactive Review Gate",
+      "packet_type": "PERMISSION_GATE",
+      "latency_ms": 18,
+      "gate_status": "WAIT_APPROVAL",
+      "os_event": "Gateway sends interactive approve prompt to Telegram before registering Cron + persisting MEMORY.md.",
+      "concepts": ["PERMISSION_GATE", "SELF_SKILL"],
+      "harness_part": "POLICY_GATE",
+      "payload_preview": { "action": "Register skill nginx_502_audit + schedule 0 * * * * cron" },
+      "detail": "Security safeguard: Hermes pauses at an approval gate before permanently committing a self-authored skill and recurring cron schedule."
+    },
+    {
+      "id": 9,
+      "title": "Persist MEMORY.md, SQLite & ShareGPT RL Trajectory",
+      "from_node": "ai_agent_core",
+      "to_node": "hermes_store",
+      "protocol": "SQLite WAL + JSONL",
+      "packet_type": "BACKEND_WRITE",
+      "latency_ms": 34,
+      "gate_status": "APPROVED",
+      "backend_effect": "Updated MEMORY.md, saved SQLite FTS5 index, and exported ShareGPT trajectory for Atropos RL.",
+      "concepts": ["MEMORY_MD", "SQLITE_FTS5", "SHAREGPT_RL"],
+      "harness_part": "PERSISTENT_STORE",
+      "payload_preview": {
+        "memory_md_appended": "nginx_502_audit skill registered; watch cron burst",
+        "sharegpt_export": "trajectories/2026-12-13_0915.jsonl"
+      },
+      "detail": "Hermes updates MEMORY.md for future sessions, indexes the conversation in SQLite FTS5, and exports a ShareGPT trajectory for open-weight RL training (Atropos)."
+    },
+    {
+      "id": 10,
+      "title": "Proactive Multi-Channel Gateway Reply",
+      "from_node": "ai_agent_core",
+      "to_node": "gateway_chan",
+      "protocol": "Telegram Bot Reply",
+      "packet_type": "TOOL_RESULT",
+      "latency_ms": 60,
+      "concepts": ["SELF_SKILL"],
+      "payload_preview": { "reply_to": "telegram_chat_8841", "summary": "Root cause: cron burst. Skill + hourly check live." },
+      "detail": "The Gateway pushes the concise root-cause report back to Telegram, while the new skill and cron monitor continue running autonomously."
+    }
+  ]
+}

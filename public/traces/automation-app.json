@@ -1,0 +1,210 @@
+{
+  "schema_version": "2.0",
+  "id": "automation-app-activepieces-trigger",
+  "title": "Automation App (Activepieces / Trigger.dev)",
+  "subtitle": "Webhook Trigger -> OS TLS & Vault -> Durable Queue -> LLM Structured Triage -> SaaS MCP & Audit DB",
+  "archetype": "automation-app",
+  "oss_reference": "Activepieces (activepieces/activepieces, MIT Core) & Trigger.dev (v4.9.x, Apache 2.0)",
+  "context_limit_tokens": 128000,
+  "nodes": [
+    {
+      "id": "webhook_src",
+      "label": "Webhook / Cron Trigger",
+      "layer": "client",
+      "kind": "Event Ingress"
+    },
+    {
+      "id": "os_ingress",
+      "label": "OS Net Stack & Secret Vault",
+      "layer": "os",
+      "kind": "TLS + Vault Decrypt",
+      "security_boundary": "Server Perimeter",
+      "concepts": ["KEYCHAIN"]
+    },
+    {
+      "id": "flow_worker",
+      "label": "Durable Workflow Worker",
+      "layer": "harness",
+      "kind": "DAG + Retry Loop",
+      "concepts": ["DURABLE_QUEUE", "PERMISSION_GATE"]
+    },
+    {
+      "id": "llm_router",
+      "label": "LLM Structured Output",
+      "layer": "llm",
+      "kind": "JSON Schema Mode",
+      "concepts": ["SSE", "KV_CACHE"]
+    },
+    {
+      "id": "piece_runner",
+      "label": "Isolated Piece Sandbox",
+      "layer": "sandbox",
+      "kind": "TS Step Isolate",
+      "security_boundary": "Worker Isolate",
+      "concepts": ["MICROVM"]
+    },
+    {
+      "id": "saas_mcp",
+      "label": "MCP / Slack / Linear APIs",
+      "layer": "mcp",
+      "kind": "Streamable HTTP",
+      "concepts": ["MCP_JSONRPC"]
+    },
+    {
+      "id": "pg_redis",
+      "label": "Postgres + Redis Queue",
+      "layer": "backend",
+      "kind": "Durable State + OTel",
+      "concepts": ["DURABLE_QUEUE", "OTEL"]
+    }
+  ],
+  "edges": [
+    { "id": "a1", "from": "webhook_src", "to": "os_ingress", "protocol": "HTTPS Webhook", "bidirectional": false },
+    { "id": "a2", "from": "os_ingress", "to": "flow_worker", "protocol": "Verified Payload", "bidirectional": true },
+    { "id": "a3", "from": "flow_worker", "to": "pg_redis", "protocol": "Redis / SQL", "bidirectional": true },
+    { "id": "a4", "from": "flow_worker", "to": "llm_router", "protocol": "HTTPS JSON Mode", "bidirectional": true },
+    { "id": "a5", "from": "flow_worker", "to": "piece_runner", "protocol": "Isolate Dispatch", "bidirectional": true },
+    { "id": "a6", "from": "flow_worker", "to": "saas_mcp", "protocol": "MCP HTTP / OAuth2", "bidirectional": true },
+    { "id": "a7", "from": "os_ingress", "to": "saas_mcp", "protocol": "Token Inject", "bidirectional": false }
+  ],
+  "steps": [
+    {
+      "id": 1,
+      "title": "External GitHub PR Webhook Arrives",
+      "from_node": "webhook_src",
+      "to_node": "os_ingress",
+      "protocol": "HTTPS POST /webhooks/gh",
+      "packet_type": "USER_INPUT",
+      "latency_ms": 22,
+      "os_event": "OS TCP socket & TLS 1.3 handshake accept incoming GitHub webhook payload.",
+      "concepts": ["DURABLE_QUEUE"],
+      "micro_sim": "DURABLE_QUEUE",
+      "payload_preview": { "event": "pull_request.opened", "repo": "acme/payments", "pr": 412 },
+      "detail": "Unlike an IDE, execution begins with zero human at a keyboard—an external GitHub webhook hits the server OS network stack."
+    },
+    {
+      "id": 2,
+      "title": "HMAC Signature Check & Vault Decryption",
+      "from_node": "os_ingress",
+      "to_node": "flow_worker",
+      "protocol": "OS Crypto + Env",
+      "packet_type": "OS_IPC",
+      "latency_ms": 9,
+      "os_event": "HMAC-SHA256 signature verified; per-tenant OAuth2 keys decrypted in memory.",
+      "concepts": ["KEYCHAIN"],
+      "harness_part": "OS_SANDBOX_BRIDGE",
+      "payload_preview": { "signature_valid": true, "decrypted_connectors": ["github_oauth", "slack_bot"] },
+      "detail": "OS crypto validates authenticity and prepares scoped connector credentials without exposing secrets to LLM prompts."
+    },
+    {
+      "id": 3,
+      "title": "Enqueue Durable Job in Postgres + Redis",
+      "from_node": "flow_worker",
+      "to_node": "pg_redis",
+      "protocol": "PostgreSQL + Redis Streams",
+      "packet_type": "BACKEND_WRITE",
+      "latency_ms": 18,
+      "backend_effect": "Inserted run_id=wf_992a with idempotency_key='pr-412-head-a91f' into Postgres + Redis queue.",
+      "concepts": ["DURABLE_QUEUE"],
+      "micro_sim": "DURABLE_QUEUE",
+      "harness_part": "PERSISTENT_STORE",
+      "payload_preview": { "run_id": "wf_992a", "idempotency_key": "pr-412-head-a91f", "status": "QUEUED" },
+      "detail": "Before calling any LLM, the orchestrator persists a durable checkpoint and idempotency key so worker crashes never lose or duplicate runs."
+    },
+    {
+      "id": 4,
+      "title": "Stateless Worker Dequeues & Fetches PR Diff",
+      "from_node": "flow_worker",
+      "to_node": "saas_mcp",
+      "protocol": "Streamable HTTP MCP",
+      "packet_type": "MCP_JSONRPC",
+      "latency_ms": 145,
+      "concepts": ["MCP_JSONRPC"],
+      "micro_sim": "MCP_JSONRPC",
+      "payload_preview": { "method": "tools/call", "tool": "github.get_pr_diff", "files_changed": 6 },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "block_id": "auto_sys", "zone": "pinned", "label": "Security Triage Prompt + JSON Schema", "tokens": 1800 },
+        { "op": "INSERT_CONTEXT", "block_id": "auto_diff", "zone": "working", "label": "PR #412 Diff (6 files)", "tokens": 4200 }
+      ],
+      "detail": "A stateless worker claims the job, pulls the PR diff via Streamable HTTP MCP, and hydrates a lean single-turn context."
+    },
+    {
+      "id": 5,
+      "title": "LLM Structured JSON Schema Triage",
+      "from_node": "flow_worker",
+      "to_node": "llm_router",
+      "protocol": "HTTPS JSON Schema",
+      "packet_type": "CONTEXT_PACK",
+      "latency_ms": 390,
+      "tokens_delta": 6000,
+      "cached_tokens": 1800,
+      "concepts": ["KV_CACHE"],
+      "micro_sim": "KV_CACHE",
+      "harness_part": "PROMPT_ASSEMBLER",
+      "payload_preview": { "response_format": "json_schema", "schema": "SecurityTriageResult" },
+      "memory_mutations": [
+        { "op": "CACHE_PREFIX", "target_ids": ["auto_sys"] }
+      ],
+      "detail": "Harness enforces strict JSON Schema output so downstream deterministic workflow branches never fail parsing prose."
+    },
+    {
+      "id": 6,
+      "title": "Typed Triage Result Returned",
+      "from_node": "llm_router",
+      "to_node": "flow_worker",
+      "protocol": "HTTPS Response",
+      "packet_type": "SSE_STREAM",
+      "latency_ms": 210,
+      "tokens_delta": 140,
+      "cached_tokens": 1800,
+      "concepts": ["SSE"],
+      "harness_part": "TOOL_DECODER",
+      "payload_preview": { "severity": "HIGH", "finding": "Unvalidated webhook amount field", "notify_slack": true },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "block_id": "auto_result", "zone": "stream", "label": "Typed JSON: severity=HIGH", "tokens": 140 }
+      ],
+      "detail": "Model returns structured `{ severity: 'HIGH', notify_slack: true }`, triggering the high-severity branch."
+    },
+    {
+      "id": 7,
+      "title": "Isolated Piece Step Formats Alert Payload",
+      "from_node": "flow_worker",
+      "to_node": "piece_runner",
+      "protocol": "V8 / Worker Isolate",
+      "packet_type": "TOOL_CALL",
+      "latency_ms": 35,
+      "gate_status": "SANDBOX_AUTO",
+      "os_event": "TypeScript connector piece executes inside memory-capped V8 isolate.",
+      "concepts": ["MICROVM"],
+      "payload_preview": { "piece": "@activepieces/piece-slack", "action": "format_block_kit" },
+      "detail": "Connector transformation logic runs in a sandboxed isolate before outbound API dispatch."
+    },
+    {
+      "id": 8,
+      "title": "Idempotent Fan-Out to Slack + Linear MCP",
+      "from_node": "flow_worker",
+      "to_node": "saas_mcp",
+      "protocol": "HTTP OAuth2 + Idempotency",
+      "packet_type": "MCP_JSONRPC",
+      "latency_ms": 180,
+      "concepts": ["DURABLE_QUEUE", "MCP_JSONRPC"],
+      "micro_sim": "DURABLE_QUEUE",
+      "payload_preview": { "slack_channel": "#sec-alerts", "linear_issue": "SEC-109", "idempotency_key": "wf_992a_step8" },
+      "detail": "Worker posts alert to Slack and opens Linear issue SEC-109 using the step's idempotency key to prevent duplicates on retry."
+    },
+    {
+      "id": 9,
+      "title": "Checkpoint Completion & OTel Audit Log",
+      "from_node": "flow_worker",
+      "to_node": "pg_redis",
+      "protocol": "SQL Commit + OTLP",
+      "packet_type": "BACKEND_WRITE",
+      "latency_ms": 16,
+      "backend_effect": "Marked wf_992a COMPLETED in Postgres; wrote immutable audit trail & OTel span.",
+      "concepts": ["DURABLE_QUEUE", "OTEL"],
+      "harness_part": "PERSISTENT_STORE",
+      "payload_preview": { "status": "COMPLETED", "total_ms": 1020, "retries": 0 },
+      "detail": "Workflow run completes durably in 1.02s with full auditability in Postgres and OpenTelemetry."
+    }
+  ]
+}

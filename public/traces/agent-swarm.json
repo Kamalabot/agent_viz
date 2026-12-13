@@ -1,0 +1,241 @@
+{
+  "schema_version": "2.0",
+  "id": "multi-agent-swarm-orchestration",
+  "title": "Multi-Agent Swarm & Subagent Board",
+  "subtitle": "Coordinator -> OS Git Worktree Isolation -> Isolated Worker Contexts -> Reactive Board -> Verified Merge",
+  "archetype": "agent-swarm",
+  "oss_reference": "LangGraph (v1.2.x, MIT), CrewAI (MIT) & Coordinator-Worker Swarm Pattern",
+  "context_limit_tokens": 128000,
+  "nodes": [
+    {
+      "id": "swarm_user",
+      "label": "User & Swarm UI",
+      "layer": "client",
+      "kind": "Goal Prompt"
+    },
+    {
+      "id": "os_worktrees",
+      "label": "OS Git Worktrees & Procs",
+      "layer": "os",
+      "kind": "share / branch Isolation",
+      "security_boundary": "Per-Worker FS Copy",
+      "concepts": ["GIT_WORKTREE", "IPC"]
+    },
+    {
+      "id": "coord_harness",
+      "label": "Coordinator + Workers",
+      "layer": "harness",
+      "kind": "Subagent Sharding",
+      "concepts": ["SWARM_BOARD", "PERMISSION_GATE"]
+    },
+    {
+      "id": "swarm_llm",
+      "label": "Parallel Model Pool",
+      "layer": "llm",
+      "kind": "Multi-Tier Inference",
+      "concepts": ["SSE", "KV_CACHE"]
+    },
+    {
+      "id": "worker_sandbox",
+      "label": "Worker Sandboxes",
+      "layer": "sandbox",
+      "kind": "Build & Test Runners",
+      "security_boundary": "Isolated Worktrees",
+      "concepts": ["GIT_WORKTREE", "MICROVM"]
+    },
+    {
+      "id": "swarm_mcp",
+      "label": "Shared MCP Tool Bus",
+      "layer": "mcp",
+      "kind": "Search / GitHub MCP",
+      "concepts": ["MCP_JSONRPC"]
+    },
+    {
+      "id": "swarm_board_db",
+      "label": "Swarm Message Board DB",
+      "layer": "backend",
+      "kind": "@mention Event Log",
+      "concepts": ["SWARM_BOARD", "SQLITE_FTS5"]
+    }
+  ],
+  "edges": [
+    { "id": "s1", "from": "swarm_user", "to": "coord_harness", "protocol": "Task Brief", "bidirectional": true },
+    { "id": "s2", "from": "coord_harness", "to": "os_worktrees", "protocol": "git worktree add", "bidirectional": true },
+    { "id": "s3", "from": "coord_harness", "to": "swarm_llm", "protocol": "Parallel HTTPS/SSE", "bidirectional": true },
+    { "id": "s4", "from": "coord_harness", "to": "swarm_board_db", "protocol": "@mention Event Bus", "bidirectional": true },
+    { "id": "s5", "from": "os_worktrees", "to": "worker_sandbox", "protocol": "Mounted Worktree", "bidirectional": true },
+    { "id": "s6", "from": "coord_harness", "to": "worker_sandbox", "protocol": "Exec / Verify", "bidirectional": true },
+    { "id": "s7", "from": "coord_harness", "to": "swarm_mcp", "protocol": "JSON-RPC", "bidirectional": true }
+  ],
+  "steps": [
+    {
+      "id": 1,
+      "title": "Coordinator Receives Complex Multi-Part Goal",
+      "from_node": "swarm_user",
+      "to_node": "coord_harness",
+      "protocol": "User Prompt",
+      "packet_type": "USER_INPUT",
+      "latency_ms": 15,
+      "concepts": ["SWARM_BOARD"],
+      "payload_preview": { "task": "Migrate auth middleware to OAuth2 PKCE, update docs, and run integration tests" },
+      "memory_mutations": [
+        { "op": "SPAWN_AGENT", "context_owner": "coordinator", "block_id": "coord_sys", "zone": "pinned", "label": "Coordinator Brief + Swarm Roster", "tokens": 3200 }
+      ],
+      "detail": "Coordinator boots with the high-level goal and decomposes work into parallelizable slices rather than stuffing everything into one huge context."
+    },
+    {
+      "id": 2,
+      "title": "OS Allocates Isolated Git Worktrees per Writer",
+      "from_node": "coord_harness",
+      "to_node": "os_worktrees",
+      "protocol": "git worktree + share",
+      "packet_type": "OS_IPC",
+      "latency_ms": 85,
+      "os_event": "OS creates isolated copy-on-write worktree for worker-coder while worker-research shares read-only HEAD.",
+      "concepts": ["GIT_WORKTREE"],
+      "micro_sim": "GIT_WORKTREE_SWARM",
+      "harness_part": "OS_SANDBOX_BRIDGE",
+      "payload_preview": {
+        "worker-research": "workspace: inherit (read-only)",
+        "worker-coder": "workspace: share (isolated git worktree)",
+        "worker-verifier": "workspace: branch (clean test clone)"
+      },
+      "memory_mutations": [
+        { "op": "SPAWN_AGENT", "context_owner": "worker-research", "block_id": "res_brief", "zone": "pinned", "label": "Brief: Inspect OAuth2 RFC & Repo", "tokens": 1400 },
+        { "op": "SPAWN_AGENT", "context_owner": "worker-coder", "block_id": "cod_brief", "zone": "pinned", "label": "Brief: Implement PKCE Middleware", "tokens": 1800 },
+        { "op": "SPAWN_AGENT", "context_owner": "worker-verifier", "block_id": "ver_brief", "zone": "pinned", "label": "Brief: Integration Test Suite", "tokens": 1200 }
+      ],
+      "detail": "Look at the PixiJS Memory Graph: each spawned worker gets its own isolated Context Window Card (~1.4k tokens) instead of inheriting Coordinator bloat!"
+    },
+    {
+      "id": 3,
+      "title": "Coordinator Posts Public Briefs to Swarm Board",
+      "from_node": "coord_harness",
+      "to_node": "swarm_board_db",
+      "protocol": "@mention Event Log",
+      "packet_type": "SWARM_MSG",
+      "latency_ms": 14,
+      "backend_effect": "Persisted 3 @mention task briefs on Swarm Message Board; woke worker-research & worker-coder.",
+      "concepts": ["SWARM_BOARD"],
+      "micro_sim": "GIT_WORKTREE_SWARM",
+      "harness_part": "PERSISTENT_STORE",
+      "payload_preview": { "board_post": "@worker-research map auth files; @worker-coder await symbol map" },
+      "detail": "Workers sleep at zero cost until an @mention post arrives on the shared board—triggering reactive wakeup without polling loops."
+    },
+    {
+      "id": 4,
+      "title": "Researcher Fetches Docs via MCP & Maps Repo",
+      "from_node": "coord_harness",
+      "to_node": "swarm_mcp",
+      "protocol": "JSON-RPC (worker-research)",
+      "packet_type": "MCP_JSONRPC",
+      "latency_ms": 160,
+      "concepts": ["MCP_JSONRPC", "TREE_SITTER"],
+      "payload_preview": { "agent": "worker-research", "mcp": "oauth2_pkce_spec", "files_mapped": 7 },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "context_owner": "worker-research", "block_id": "res_findings", "zone": "working", "label": "PKCE Spec + 7 Auth Call Sites", "tokens": 5400 }
+      ],
+      "detail": "worker-research loads 5.4k tokens of raw docs and call sites into its own context—keeping worker-coder's context completely clean."
+    },
+    {
+      "id": 5,
+      "title": "Researcher Posts Distilled Handoff to Board",
+      "from_node": "coord_harness",
+      "to_node": "swarm_board_db",
+      "protocol": "Reactive @mention",
+      "packet_type": "SWARM_MSG",
+      "latency_ms": 12,
+      "backend_effect": "Board post delivered compact 420-token spec summary to @worker-coder, waking it immediately.",
+      "concepts": ["SWARM_BOARD"],
+      "payload_preview": { "from": "worker-research", "to": "@worker-coder", "handoff_tokens": 420 },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "context_owner": "worker-coder", "block_id": "cod_handoff", "zone": "working", "label": "Handoff: Exact 3 files + PKCE params", "tokens": 420 }
+      ],
+      "detail": "Instead of passing 5,400 raw tokens, worker-research posts a distilled 420-token handoff onto the Swarm Board, waking worker-coder."
+    },
+    {
+      "id": 6,
+      "title": "Parallel Inference: Coder Generates PKCE Patch",
+      "from_node": "swarm_llm",
+      "to_node": "coord_harness",
+      "protocol": "HTTPS SSE (Pro Model)",
+      "packet_type": "SSE_STREAM",
+      "latency_ms": 470,
+      "tokens_delta": 1400,
+      "cached_tokens": 1800,
+      "concepts": ["SSE", "SEARCH_REPLACE"],
+      "harness_part": "TOOL_DECODER",
+      "payload_preview": { "agent": "worker-coder", "edits": ["src/middleware/pkce.ts", "src/routes/callback.ts"] },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "context_owner": "worker-coder", "block_id": "cod_diff", "zone": "stream", "label": "PKCE Patch (+140 lines)", "tokens": 1400 }
+      ],
+      "detail": "worker-coder executes LLM inference on its focused 3.6k-token window and applies edits inside its isolated OS Git worktree."
+    },
+    {
+      "id": 7,
+      "title": "Coder Commits Isolated Branch & Pings Verifier",
+      "from_node": "os_worktrees",
+      "to_node": "worker_sandbox",
+      "protocol": "Worktree Branch Sync",
+      "packet_type": "OS_IPC",
+      "latency_ms": 45,
+      "os_event": "worker-coder commits to branch swarm/pkce-impl; worker-verifier checks out branch into isolated sandbox.",
+      "concepts": ["GIT_WORKTREE"],
+      "micro_sim": "GIT_WORKTREE_SWARM",
+      "payload_preview": { "branch": "swarm/pkce-impl", "commit": "8c31a02" },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "context_owner": "worker-verifier", "block_id": "ver_branch", "zone": "working", "label": "Checkout swarm/pkce-impl + test diff", "tokens": 1600 }
+      ],
+      "detail": "Clean Git branch handoff ensures worker-verifier tests the exact committed state in isolation."
+    },
+    {
+      "id": 8,
+      "title": "Verifier Runs Full Integration Suite in Sandbox",
+      "from_node": "coord_harness",
+      "to_node": "worker_sandbox",
+      "protocol": "Sandbox Test Runner",
+      "packet_type": "TOOL_RESULT",
+      "latency_ms": 880,
+      "gate_status": "SANDBOX_AUTO",
+      "concepts": ["MICROVM"],
+      "payload_preview": { "agent": "worker-verifier", "tests": "112 passed, 0 failed", "coverage": "94.2%" },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "context_owner": "worker-verifier", "block_id": "ver_pass", "zone": "stream", "label": "PASS: 112 integration tests", "tokens": 550 }
+      ],
+      "detail": "worker-verifier runs all 112 tests inside its sandbox and reports verified PASS to the Coordinator."
+    },
+    {
+      "id": 9,
+      "title": "Coordinator Merges Branch & Tears Down Worktrees",
+      "from_node": "coord_harness",
+      "to_node": "os_worktrees",
+      "protocol": "git merge + worktree remove",
+      "packet_type": "BACKEND_WRITE",
+      "latency_ms": 55,
+      "os_event": "Coordinator merges swarm/pkce-impl into main working tree and deletes ephemeral worker worktrees.",
+      "backend_effect": "Swarm state archived; ephemeral worker contexts and branches cleaned up.",
+      "concepts": ["GIT_WORKTREE", "SWARM_BOARD"],
+      "harness_part": "PERSISTENT_STORE",
+      "payload_preview": { "merged_branch": "swarm/pkce-impl", "killed_workers": 3 },
+      "memory_mutations": [
+        { "op": "MERGE_AGENT", "context_owner": "worker-research" },
+        { "op": "MERGE_AGENT", "context_owner": "worker-coder" },
+        { "op": "MERGE_AGENT", "context_owner": "worker-verifier" },
+        { "op": "INSERT_CONTEXT", "context_owner": "coordinator", "block_id": "coord_final", "zone": "stream", "label": "Merged Verified PKCE Implementation", "tokens": 750 }
+      ],
+      "detail": "Coordinator merges the verified branch into the main repository, tears down the ephemeral worker workspaces, and retires worker context cards."
+    },
+    {
+      "id": 10,
+      "title": "Unified Synthesis Streamed to User",
+      "from_node": "coord_harness",
+      "to_node": "swarm_user",
+      "protocol": "Final Response",
+      "packet_type": "TOOL_RESULT",
+      "latency_ms": 18,
+      "concepts": ["SWARM_BOARD"],
+      "payload_preview": { "status": "COMPLETE", "total_worker_tokens": 14120, "avoided_coordinator_bloat": "~38,000 tok" },
+      "detail": "User receives a clean, tested solution while the Coordinator's own context stayed compact and unpolluted."
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+{
+  "name": "agent-viz",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Interactive end-to-end data-flow and memory visualizer for Agentic IDEs, Agent Coders, Automation Apps, Hermes Harnesses, and Multi-Agent Swarms.",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "animejs": "^4.5.0",
+    "lucide": "^1.89.0",
+    "pixi.js": "^8.23.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.8.0",
+    "vite": "^8.4.2",
+    "vitest": "^4.0.0"
+  }
+}

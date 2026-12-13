@@ -1,0 +1,254 @@
+{
+  "schema_version": "2.0",
+  "id": "agent-coder-opencode-openhands",
+  "title": "Agent Coder (OpenCode / OpenHands Pattern)",
+  "subtitle": "CLI ConPTY + Keychain -> Sandbox MicroVM + Repo Map -> ReAct Loop & 80% Compaction -> SQLite/OTel",
+  "archetype": "agent-coder",
+  "oss_reference": "OpenCode (anomalyco/opencode v2.4.5+, MIT), OpenHands (v1.53.0, MIT) & Aider Repo Map",
+  "context_limit_tokens": 128000,
+  "nodes": [
+    {
+      "id": "cli_tty",
+      "label": "CLI / Web Canvas",
+      "layer": "client",
+      "kind": "TTY / Browser",
+      "concepts": ["CONPTY"]
+    },
+    {
+      "id": "os_pty",
+      "label": "OS ConPTY & Container Sock",
+      "layer": "os",
+      "kind": "PTY + Docker Socket",
+      "security_boundary": "Host/Container Boundary",
+      "concepts": ["CONPTY", "KEYCHAIN", "MICROVM"]
+    },
+    {
+      "id": "coder_harness",
+      "label": "Coder ReAct Harness",
+      "layer": "harness",
+      "kind": "Loop + Compactor",
+      "concepts": ["COMPACTION", "KV_CACHE", "PERMISSION_GATE"]
+    },
+    {
+      "id": "llm_api",
+      "label": "LLM Inference Router",
+      "layer": "llm",
+      "kind": "Streaming API",
+      "security_boundary": "Outbound TLS",
+      "concepts": ["SSE", "KV_CACHE", "TOOL_USE"]
+    },
+    {
+      "id": "docker_vm",
+      "label": "Isolated Sandbox Container",
+      "layer": "sandbox",
+      "kind": "Tree-sitter + bash",
+      "security_boundary": "Ephemeral MicroVM",
+      "concepts": ["MICROVM", "TREE_SITTER", "SEARCH_REPLACE"]
+    },
+    {
+      "id": "mcp_stdio",
+      "label": "MCP Test & Docs Server",
+      "layer": "mcp",
+      "kind": "JSON-RPC stdio",
+      "concepts": ["MCP_JSONRPC"]
+    },
+    {
+      "id": "sqlite_otel",
+      "label": "SQLite Transcripts & OTel",
+      "layer": "backend",
+      "kind": "WAL DB + Telemetry",
+      "concepts": ["SQLITE_FTS5", "OTEL"]
+    }
+  ],
+  "edges": [
+    { "id": "c1", "from": "cli_tty", "to": "os_pty", "protocol": "TTY / WebSocket", "bidirectional": true },
+    { "id": "c2", "from": "os_pty", "to": "coder_harness", "protocol": "ConPTY + Env", "bidirectional": true },
+    { "id": "c3", "from": "coder_harness", "to": "llm_api", "protocol": "HTTPS + SSE", "bidirectional": true },
+    { "id": "c4", "from": "coder_harness", "to": "docker_vm", "protocol": "Docker Exec", "bidirectional": true },
+    { "id": "c5", "from": "os_pty", "to": "docker_vm", "protocol": "Bind Mount / Socket", "bidirectional": true },
+    { "id": "c6", "from": "coder_harness", "to": "mcp_stdio", "protocol": "JSON-RPC stdio", "bidirectional": true },
+    { "id": "c7", "from": "coder_harness", "to": "sqlite_otel", "protocol": "SQLite WAL + OTLP", "bidirectional": false }
+  ],
+  "steps": [
+    {
+      "id": 1,
+      "title": "CLI Prompt Enters OS Pseudo-Terminal",
+      "from_node": "cli_tty",
+      "to_node": "os_pty",
+      "protocol": "ConPTY / POSIX pty",
+      "packet_type": "USER_INPUT",
+      "latency_ms": 10,
+      "os_event": "Terminal forwards UTF-8 prompt through ConPTY/pty input buffer.",
+      "concepts": ["CONPTY"],
+      "micro_sim": "CONPTY_SANDBOX",
+      "harness_part": "OS_SANDBOX_BRIDGE",
+      "payload_preview": { "cmd": "opencode run \"Refactor rate limiter and verify pytest\"" },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "block_id": "coder_prompt", "zone": "stream", "label": "User Task: Refactor rate limiter", "tokens": 420 }
+      ],
+      "detail": "Developer launches an autonomous coding run in the terminal. The OS pseudo-terminal captures input and starts the harness process."
+    },
+    {
+      "id": 2,
+      "title": "Keychain Injection & Sandbox Container Boot",
+      "from_node": "os_pty",
+      "to_node": "docker_vm",
+      "protocol": "Docker Socket + Env",
+      "packet_type": "OS_IPC",
+      "latency_ms": 340,
+      "os_event": "OS mounts workspace copy-on-write into MicroVM; API key remains strictly outside container env.",
+      "concepts": ["MICROVM", "KEYCHAIN"],
+      "micro_sim": "CONPTY_SANDBOX",
+      "harness_part": "OS_SANDBOX_BRIDGE",
+      "payload_preview": { "container": "openhands-sandbox-91f", "mount": "/workspace (rw overlay)", "net": "egress-restricted" },
+      "detail": "The OS boots an isolated container/MicroVM over the Docker socket. Importantly, LLM credentials stay in the host harness so untrusted shell code inside the sandbox cannot read them."
+    },
+    {
+      "id": 3,
+      "title": "Tree-sitter Repo Map Generation",
+      "from_node": "docker_vm",
+      "to_node": "coder_harness",
+      "protocol": "Docker Exec stdout",
+      "packet_type": "TOOL_RESULT",
+      "latency_ms": 120,
+      "concepts": ["TREE_SITTER"],
+      "harness_part": "PROMPT_ASSEMBLER",
+      "payload_preview": { "indexed_files": 184, "ranked_symbols": 42, "repo_map_tokens": 2400 },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "block_id": "coder_rules", "zone": "pinned", "label": "CLAUDE.md / AGENTS.md", "tokens": 2200 },
+        { "op": "INSERT_CONTEXT", "block_id": "coder_tools", "zone": "tools", "label": "bash / edit / grep / mcp schemas", "tokens": 3800 },
+        { "op": "INSERT_CONTEXT", "block_id": "coder_repomap", "zone": "working", "label": "Tree-sitter AST Repo Map (184 files)", "tokens": 2400 }
+      ],
+      "detail": "Following Aider's pattern, Tree-sitter builds a compact symbol map of 184 files in just 2,400 tokens—avoiding dumping the entire repository into context."
+    },
+    {
+      "id": 4,
+      "title": "Prompt Pack -> LLM + Prefix Cache Warmup",
+      "from_node": "coder_harness",
+      "to_node": "llm_api",
+      "protocol": "HTTPS POST + SSE",
+      "packet_type": "CONTEXT_PACK",
+      "latency_ms": 260,
+      "tokens_delta": 8820,
+      "cached_tokens": 6000,
+      "concepts": ["KV_CACHE", "SSE"],
+      "micro_sim": "KV_CACHE",
+      "harness_part": "PROMPT_ASSEMBLER",
+      "payload_preview": { "total_input_tokens": 8820, "kv_prefix_tokens": 6000 },
+      "memory_mutations": [
+        { "op": "CACHE_PREFIX", "target_ids": ["coder_rules", "coder_tools"] }
+      ],
+      "detail": "Harness sends pinned instructions, tool schemas, Repo Map, and user prompt to the LLM Gateway."
+    },
+    {
+      "id": 5,
+      "title": "Multi-Turn Discovery & Massive Test Stdout",
+      "from_node": "docker_vm",
+      "to_node": "coder_harness",
+      "protocol": "ConPTY Stream",
+      "packet_type": "TOOL_RESULT",
+      "latency_ms": 1450,
+      "os_event": "pytest -vv inside container streams 1,900 lines of stacktraces through PTY pipe.",
+      "gate_status": "SANDBOX_AUTO",
+      "concepts": ["CONPTY", "MICROVM"],
+      "harness_part": "OS_SANDBOX_BRIDGE",
+      "payload_preview": { "exit_code": 1, "stdout_lines": 1900, "tokens_added": 96000 },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "block_id": "coder_old_read", "zone": "stream", "label": "Turn 1-4: Grep + File Reads", "tokens": 34000 },
+        { "op": "INSERT_CONTEXT", "block_id": "coder_big_stdout", "zone": "stream", "label": "Turn 5: pytest verbose stdout (1,900 lines)", "tokens": 62000 }
+      ],
+      "detail": "Verbose test logs and multi-file reads push working memory to 104,820 / 128,000 tokens (81.9%), crossing the harness compaction threshold!"
+    },
+    {
+      "id": 6,
+      "title": "Context Ceiling (>80%) Triggers Compaction",
+      "from_node": "coder_harness",
+      "to_node": "llm_api",
+      "protocol": "Internal Summarize Call",
+      "packet_type": "COMPACT",
+      "latency_ms": 640,
+      "tokens_delta": -94200,
+      "concepts": ["COMPACTION"],
+      "micro_sim": "COMPACTION",
+      "harness_part": "CONTEXT_COMPACTOR",
+      "code_focus": "computeStateAtStep",
+      "payload_preview": {
+        "trigger": "utilization 81.9% > 80% threshold",
+        "evicted_blocks": ["coder_old_read", "coder_big_stdout"],
+        "summary_tokens": 1800
+      },
+      "memory_mutations": [
+        {
+          "op": "COMPACT_RANGE",
+          "target_ids": ["coder_old_read", "coder_big_stdout"],
+          "block_id": "coder_summary_1",
+          "zone": "stream",
+          "label": "Compacted Summary (Failing test lines 412-430)",
+          "tokens": 1800
+        }
+      ],
+      "detail": "Context Compactor evicts 96,000 tokens of stale reads and raw stacktraces into the Evicted zone, replacing them with a dense 1,800-token summary while keeping pinned rules intact."
+    },
+    {
+      "id": 7,
+      "title": "MCP Lookup for Redis Sliding-Window Pattern",
+      "from_node": "coder_harness",
+      "to_node": "mcp_stdio",
+      "protocol": "JSON-RPC 2.0 (stdio)",
+      "packet_type": "MCP_JSONRPC",
+      "latency_ms": 95,
+      "concepts": ["MCP_JSONRPC"],
+      "micro_sim": "MCP_JSONRPC",
+      "payload_preview": { "method": "tools/call", "name": "redis_lua_docs", "result_tokens": 1100 },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "block_id": "coder_mcp_res", "zone": "working", "label": "MCP: Redis Lua ZREMRANGEBYSCORE", "tokens": 1100 }
+      ],
+      "detail": "With clean headroom restored, harness calls an MCP server over stdio to confirm atomic Redis Lua script semantics."
+    },
+    {
+      "id": 8,
+      "title": "Apply Patch & Re-Run Sandbox Test Suite",
+      "from_node": "coder_harness",
+      "to_node": "docker_vm",
+      "protocol": "Docker Exec (SANDBOX_AUTO)",
+      "packet_type": "TOOL_CALL",
+      "latency_ms": 920,
+      "gate_status": "SANDBOX_AUTO",
+      "os_event": "Patch written inside container overlay FS; pytest executes isolated.",
+      "concepts": ["SEARCH_REPLACE", "MICROVM"],
+      "harness_part": "POLICY_GATE",
+      "payload_preview": { "files_modified": ["limiter.py", "test_limiter.py"], "pytest_result": "48 passed, 0 failed" },
+      "memory_mutations": [
+        { "op": "INSERT_CONTEXT", "block_id": "coder_pass", "zone": "stream", "label": "pytest: 48 passed (exit 0)", "tokens": 480 }
+      ],
+      "detail": "Because execution happens inside an isolated MicroVM, the Policy Gate auto-approves running pytest. All 48 tests pass."
+    },
+    {
+      "id": 9,
+      "title": "Persist SQLite Transcript & OTel Billing Span",
+      "from_node": "coder_harness",
+      "to_node": "sqlite_otel",
+      "protocol": "SQLite WAL + OTLP",
+      "packet_type": "BACKEND_WRITE",
+      "latency_ms": 28,
+      "backend_effect": "Appended full trajectory to SQLite WAL DB and flushed OTel trace with compaction metrics.",
+      "concepts": ["SQLITE_FTS5", "OTEL"],
+      "harness_part": "PERSISTENT_STORE",
+      "payload_preview": { "sqlite_rows": 14, "compactions": 1, "peak_utilization": "81.9%" },
+      "detail": "Harness commits the session transcript to local SQLite and exports OpenTelemetry latency & token telemetry to the backend."
+    },
+    {
+      "id": 10,
+      "title": "Stream Clean Git Diff Summary to User",
+      "from_node": "os_pty",
+      "to_node": "cli_tty",
+      "protocol": "ConPTY stdout",
+      "packet_type": "TOOL_RESULT",
+      "latency_ms": 15,
+      "os_event": "ANSI formatted summary and git diff flushed to terminal.",
+      "concepts": ["CONPTY"],
+      "payload_preview": { "status": "DONE", "diff_stats": "2 files changed, +34 -18" },
+      "detail": "The final verified summary and git diff stream back through the OS PTY to the user terminal."
+    }
+  ]
+}
